@@ -1,0 +1,44 @@
+# 金箱子助手：传送门数据备用通道
+# 每 15 分钟在 GitHub 的服务器上去 albionagents.com 取数据，送到网站 /relay/push。
+# 需要在仓库 Settings → Secrets and variables → Actions 里添加 Secret：REFRESH_KEY
+name: relay-push
+
+on:
+  schedule:
+    - cron: "7,22,37,52 * * * *"   # UTC；GitHub 繁忙时可能晚几分钟
+  workflow_dispatch:
+    inputs:
+      all:
+        description: "全部立即取一次（包括地图列表）"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write   # 只用于每 50 天一次的保活提交
+
+concurrency:
+  group: relay-push
+  cancel-in-progress: false
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: 取数据并送到网站
+        run: node relay-push.mjs ${{ inputs.all && '--all' || '' }}
+        env:
+          REFRESH_KEY: ${{ secrets.REFRESH_KEY }}
+          SITE_URL: ${{ vars.SITE_URL }}
+      # 公开仓库 60 天没有提交，GitHub 会停掉定时任务；超过 50 天就自动提交一次空记录
+      - name: 保活
+        if: always() && github.event_name == 'schedule'
+        run: |
+          last=$(git log -1 --format=%ct); now=$(date +%s)
+          if [ $((now - last)) -gt $((50 * 86400)) ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "keepalive"
+            git push
+          fi
